@@ -1,6 +1,11 @@
 import type { OrderStatus } from './types';
 
 export const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+export const rupeesExact = (n: number) => new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 2,
+}).format(n);
 export const dateTime = (d?: string | null) =>
   d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
 export const dateOnly = (d?: string | null) =>

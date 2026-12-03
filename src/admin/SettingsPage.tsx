@@ -44,6 +44,9 @@ export default function SettingsPage() {
         <label className="flex items-center gap-3 text-sm"><Toggle checked={s.codEnabled} onChange={(v) => set('codEnabled', v)} label="Cash on delivery" />Cash on delivery</label>
         <label className="flex items-center gap-3 text-sm"><Toggle checked={s.onlinePaymentEnabled} onChange={(v) => set('onlinePaymentEnabled', v)} label="Online payments via Razorpay" />Online payments via Razorpay</label>
         <p className="text-xs text-text-muted">Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to the backend environment before enabling online payments. Use test keys until checkout has been verified.</p>
+        <label className="flex items-center gap-3 text-sm"><Toggle checked={s.directUpiEnabled} onChange={(v) => set('directUpiEnabled', v)} label="Direct UPI payments" />Direct UPI payments</label>
+        <p className="text-xs text-text-muted">Set MERCHANT_UPI_ID in the backend environment; MERCHANT_UPI_NAME is optional. Verify every submitted UTR against your bank or UPI statement before marking it paid.</p>
+        {!s.directUpiConfigured && <p className="text-sm text-error">Direct UPI is not configured on the backend yet. Add a valid MERCHANT_UPI_ID, then redeploy/restart the backend.</p>}
       </Card>
       <Card title="Home page banner">
         <ImageInput kind="hero" value={s.heroImage} onChange={(u) => set('heroImage', u)} />

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import OrderTimeline from '../components/OrderTimeline';
+import DirectUpiPayment from '../components/DirectUpiPayment';
 import { ErrorBox, Icon, Img, PageLoader, StatusBadge, btnDanger, btnGhost, useToast } from '../components/ui';
 import { api } from '../lib/api';
 import { dateOnly, dateTime, rupees } from '../lib/format';
@@ -17,7 +18,7 @@ export default function OrderDetail() {
 
   const t = o.tracking;
   const hasTracking = !!(t.courier || t.trackingNumber || t.trackingUrl);
-  const canCancel = o.status === 'PLACED' || o.status === 'CONFIRMED';
+  const canCancel = o.paymentMethod === 'COD' && (o.status === 'PLACED' || o.status === 'CONFIRMED');
 
   const cancel = async () => {
     if (!window.confirm('Cancel this order? This cannot be undone.')) return;
@@ -78,8 +79,9 @@ export default function OrderDetail() {
               <div className="flex justify-between"><dt>Shipping</dt><dd>{o.shippingFee ? rupees(o.shippingFee) : 'Free'}</dd></div>
               <div className="flex justify-between font-bold text-base pt-2"><dt>Total</dt><dd>{rupees(o.total)}</dd></div>
             </dl>
-            <p className="text-xs text-text-muted mt-3">{o.paymentMethod === 'COD' ? 'Cash on delivery' : 'Online payment'} · {o.paymentStatus === 'PAID' ? 'Paid' : o.status === 'CANCELLED' ? 'Not charged' : 'Payment pending'}</p>
+            <p className="text-xs text-text-muted mt-3">{o.paymentMethod === 'COD' ? 'Cash on delivery' : o.paymentMethod === 'DIRECT_UPI' ? 'Direct UPI' : 'Online payment'} · {o.paymentStatus === 'PAID' ? 'Paid' : o.status === 'CANCELLED' ? 'Not charged' : o.paymentStatus === 'UNDER_VERIFICATION' ? 'Verifying payment' : o.paymentStatus === 'REJECTED' ? 'Payment needs attention' : o.paymentStatus === 'AMOUNT_MISMATCH' ? 'Amount mismatch' : 'Payment pending'}</p>
           </section>
+          {o.paymentMethod === 'DIRECT_UPI' && <DirectUpiPayment order={o} onOrderUpdated={setData} />}
 
           <section className="bg-white border border-border-warm rounded-2xl p-5 text-sm">
             <h2 className="font-serif text-xl font-semibold mb-2">Delivery address</h2>

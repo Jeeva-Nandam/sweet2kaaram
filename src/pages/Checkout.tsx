@@ -43,16 +43,19 @@ export default function Checkout() {
   const [note, setNote] = useState('');
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'COD' | 'ONLINE'>('COD');
+  const [paymentMethod, setPaymentMethod] = useState<'COD' | 'ONLINE' | 'DIRECT_UPI'>('COD');
   const [paymentSession, setPaymentSession] = useState<OnlinePaymentSession | null>(null);
   const [pendingVerification, setPendingVerification] = useState<RazorpaySuccess | null>(null);
   const deliveryState = adding ? form.state : addrs.find((a) => a.id === addrId)?.state ?? '';
   const { quote, error: quoteError } = useQuote(deliveryState);
 
   useEffect(() => {
-    if (!settings.codEnabled && settings.onlinePaymentEnabled) setPaymentMethod('ONLINE');
-    else if (!settings.onlinePaymentEnabled && settings.codEnabled) setPaymentMethod('COD');
-  }, [settings.codEnabled, settings.onlinePaymentEnabled]);
+    const available: ('COD' | 'ONLINE' | 'DIRECT_UPI')[] = [];
+    if (settings.codEnabled) available.push('COD');
+    if (settings.onlinePaymentEnabled) available.push('ONLINE');
+    if (settings.directUpiEnabled) available.push('DIRECT_UPI');
+    if (!available.includes(paymentMethod) && available.length) setPaymentMethod(available[0]);
+  }, [paymentMethod, settings.codEnabled, settings.directUpiEnabled, settings.onlinePaymentEnabled]);
 
   if (!lines.length && !placed.current) return <Navigate to="/cart" replace />;
   const set = (k: keyof typeof blank, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
@@ -73,7 +76,11 @@ export default function Checkout() {
   const problems = quote?.problems ?? [];
   const canPlace = !!quote && quote.shippingFee !== null && quote.total !== null && !!addrId && !adding
     && problems.length === 0 && !placing && settings.isAcceptingOrders
-    && (paymentMethod === 'COD' ? settings.codEnabled : settings.onlinePaymentEnabled)
+    && (paymentMethod === 'COD'
+      ? settings.codEnabled
+      : paymentMethod === 'ONLINE'
+        ? settings.onlinePaymentEnabled
+        : settings.directUpiEnabled)
     && !(couponCode && quote.couponError);
 
   const finishOrder = (order: Order) => {
@@ -152,6 +159,9 @@ export default function Checkout() {
       if (paymentMethod === 'COD') {
         const order = await api.post<Order>('/orders', payload);
         finishOrder(order);
+      } else if (paymentMethod === 'DIRECT_UPI') {
+        const order = await api.post<Order>('/orders', payload);
+        finishOrder(order);
       } else {
         const session = await api.post<OnlinePaymentSession>('/orders', payload);
         setPaymentSession(session);
@@ -225,7 +235,13 @@ export default function Checkout() {
                 <div className="text-sm"><div className="font-bold">UPI, cards and net banking</div><div className="text-on-surface-variant">Secure online payment powered by Razorpay.</div></div>
               </label>
             )}
-            {!settings.codEnabled && !settings.onlinePaymentEnabled && <p className="text-sm text-error">No payment methods are available right now.</p>}
+            {settings.directUpiEnabled && (
+              <label className={`flex gap-3 p-4 rounded-xl border cursor-pointer ${paymentMethod === 'DIRECT_UPI' ? 'border-primary bg-surface-container-low' : 'border-border-warm'} ${(settings.codEnabled || settings.onlinePaymentEnabled) ? 'mt-3' : ''}`}>
+                <input type="radio" name="payment" checked={paymentMethod === 'DIRECT_UPI'} disabled={!!paymentSession} onChange={() => setPaymentMethod('DIRECT_UPI')} className="mt-1 accent-[#932616]" />
+                <div className="text-sm"><div className="font-bold">Pay directly by UPI</div><div className="text-on-surface-variant">Scan a QR code or open your UPI app. Your payment is confirmed after we verify the transaction ID.</div></div>
+              </label>
+            )}
+            {!settings.codEnabled && !settings.onlinePaymentEnabled && !settings.directUpiEnabled && <p className="text-sm text-error">No payment methods are available right now.</p>}
             {paymentSession && <p className="text-xs text-text-muted mt-3">This payment attempt is reserved for your current order. Finish or retry it here.</p>}
           </section>
 
@@ -261,7 +277,7 @@ export default function Checkout() {
           {quote?.couponError && couponCode && <p className="text-sm text-error mt-3">{quote.couponError}. <Link to="/cart" className="underline font-semibold">Fix coupon</Link></p>}
           {error && <div className="mt-3"><ErrorBox message={error} /></div>}
           <button className={`${btnPrimary} w-full mt-5 h-12`} disabled={!canPlace} onClick={place}>
-            {placing ? <Spinner className="border-white/40 border-t-white" /> : paymentMethod === 'ONLINE' && pendingVerification ? 'Verify payment' : paymentMethod === 'ONLINE' && paymentSession ? 'Retry online payment' : paymentMethod === 'ONLINE' ? `Pay online${quote?.total !== null && quote?.total !== undefined ? ` · ${rupees(quote.total)}` : ''}` : `Place order${quote?.total !== null && quote?.total !== undefined ? ` · ${rupees(quote.total)}` : ''}`}
+            {placing ? <Spinner className="border-white/40 border-t-white" /> : paymentMethod === 'ONLINE' && pendingVerification ? 'Verify payment' : paymentMethod === 'ONLINE' && paymentSession ? 'Retry online payment' : paymentMethod === 'ONLINE' ? `Pay online${quote?.total !== null && quote?.total !== undefined ? ` · ${rupees(quote.total)}` : ''}` : paymentMethod === 'DIRECT_UPI' ? `Continue with UPI${quote?.total !== null && quote?.total !== undefined ? ` · ${rupees(quote.total)}` : ''}` : `Place order${quote?.total !== null && quote?.total !== undefined ? ` · ${rupees(quote.total)}` : ''}`}
           </button>
           {!addrId && !adding && <p className="text-xs text-text-muted mt-2 text-center">Choose a delivery address to continue.</p>}
         </aside>

@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Empty, ErrorBox, Field, Icon, Img, PageLoader, Spinner, StatusBadge, btnDanger, btnGhost, btnPrimary, inputCls, useToast } from '../components/ui';
 import { api, qs } from '../lib/api';
-import { dateTime, FLOW, rupees, STATUS_LABEL } from '../lib/format';
+import { dateTime, FLOW, rupees, rupeesExact, STATUS_LABEL } from '../lib/format';
 import type { Order, OrderStatus, Page } from '../lib/types';
 import { useApi } from '../lib/useApi';
 
@@ -13,7 +13,7 @@ function canProvideMentoring(order: Order) {
     && !order.mentoringProvided
     && order.status !== 'CANCELLED'
     && order.paymentStatus === 'PAID'
-    && (order.paymentMethod === 'ONLINE' || order.status === 'DELIVERED');
+    && (order.paymentMethod === 'ONLINE' || order.paymentMethod === 'DIRECT_UPI' || order.status === 'DELIVERED');
 }
 
 export function AdminOrders() {
@@ -66,7 +66,7 @@ export function AdminOrders() {
                   <div className="min-w-32"><div className="font-bold">{o.orderNumber}</div><div className="text-xs text-text-muted">{dateTime(o.createdAt)}</div></div>
                   <div className="flex-1 min-w-40"><div className="font-semibold text-sm">{o.customerName}</div><div className="text-xs text-text-muted">{o.address.city} · {o.items.reduce((n, i) => n + i.quantity, 0)} items</div></div>
                   <div className="font-bold">{rupees(o.total)}</div>
-                  <div className="text-xs text-text-muted w-16">{o.paymentMethod === 'COD' ? 'COD' : 'Online'} · {o.paymentStatus === 'PAID' ? 'Paid' : 'Due'}</div>
+                  <div className="text-xs text-text-muted w-24">{o.paymentMethod === 'COD' ? 'COD' : o.paymentMethod === 'DIRECT_UPI' ? 'Direct UPI' : 'Online'} · {o.paymentStatus === 'PAID' ? 'Paid' : o.paymentStatus === 'UNDER_VERIFICATION' ? 'Review' : 'Due'}</div>
                   {o.mentoringEligible && <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${o.mentoringProvided ? 'bg-green-100 text-green-800' : mentoringReady ? 'bg-amber-100 text-amber-900' : 'bg-surface-container text-on-surface-variant'}`}>{mentoringLabel}</span>}
                   <StatusBadge status={o.status} />
                 </Link>
@@ -97,11 +97,17 @@ export function AdminOrderDetail() {
   const [deleting, setDeleting] = useState(false);
   const [mentoringSaving, setMentoringSaving] = useState(false);
   const [mentoringError, setMentoringError] = useState('');
+  const [upiReference, setUpiReference] = useState('');
+  const [upiAmount, setUpiAmount] = useState('');
+  const [upiRejectReason, setUpiRejectReason] = useState('');
+  const [upiBusy, setUpiBusy] = useState(false);
 
   useEffect(() => {
     if (!o) return;
     setF({ status: o.status, note: '', courier: o.tracking.courier, trackingNumber: o.tracking.trackingNumber, trackingUrl: o.tracking.trackingUrl,
       eta: o.tracking.estimatedDelivery ? o.tracking.estimatedDelivery.slice(0, 10) : '', paymentStatus: o.paymentStatus });
+    setUpiReference(o.directUpi?.submittedUtr ?? '');
+    setUpiAmount(o.directUpi?.expectedAmountInPaise ? (o.directUpi.expectedAmountInPaise / 100).toFixed(2) : '');
   }, [o]);
 
   if (loading && !o) return <PageLoader />;
@@ -121,7 +127,8 @@ export function AdminOrderDetail() {
     try {
       const updated = await api.patch<Order>(`/admin/orders/${o.id}`, {
         ...(status !== o.status ? { status } : {}), note: f.note || undefined, courier: f.courier, trackingNumber: f.trackingNumber,
-        trackingUrl: f.trackingUrl, estimatedDelivery: f.eta || '', paymentStatus: f.paymentStatus,
+        trackingUrl: f.trackingUrl, estimatedDelivery: f.eta || '',
+        ...(o.paymentMethod !== 'DIRECT_UPI' ? { paymentStatus: f.paymentStatus } : {}),
       });
       setData(updated); toast.ok('Order updated');
     } catch (err) { setFormErr((err as Error).message); } finally { setSaving(false); }
@@ -146,6 +153,41 @@ export function AdminOrderDetail() {
       setMentoringError((err as Error).message);
     } finally {
       setMentoringSaving(false);
+    }
+  };
+  const verifyDirectUpi = async () => {
+    const amountInPaise = Math.round(Number(upiAmount) * 100);
+    if (!Number.isFinite(amountInPaise) || amountInPaise <= 0) {
+      setFormErr('Enter the amount received in your bank or UPI statement.');
+      return;
+    }
+    setUpiBusy(true);
+    setFormErr('');
+    try {
+      const updated = await api.post<Order>(`/admin/orders/${o.id}/direct-upi/verify`, {
+        verifiedBankReference: upiReference,
+        amountInPaise,
+      });
+      setData(updated);
+      if (updated.paymentStatus === 'PAID') toast.ok('UPI payment verified');
+      else toast.err('Amount mismatch. This order remains unpaid.');
+    } catch (err) {
+      setFormErr((err as Error).message);
+    } finally {
+      setUpiBusy(false);
+    }
+  };
+  const rejectDirectUpi = async () => {
+    setUpiBusy(true);
+    setFormErr('');
+    try {
+      const updated = await api.post<Order>(`/admin/orders/${o.id}/direct-upi/reject`, { reason: upiRejectReason });
+      setData(updated);
+      toast.ok('UPI submission rejected');
+    } catch (err) {
+      setFormErr((err as Error).message);
+    } finally {
+      setUpiBusy(false);
     }
   };
 
@@ -177,6 +219,38 @@ export function AdminOrderDetail() {
               {mentoringReady && <button className={`${btnPrimary} mt-4`} disabled={mentoringSaving} onClick={markMentoringProvided}>{mentoringSaving ? <Spinner className="border-white/40 border-t-white" /> : 'Mark mentoring as provided'}</button>}
             </section>
           )}
+          {o.paymentMethod === 'DIRECT_UPI' && (
+            <section className="bg-white border border-border-warm rounded-2xl p-5 space-y-3">
+              <h2 className="font-bold">Direct UPI payment review</h2>
+              <p className="text-sm text-text-muted">Status: {o.paymentStatus.replace(/_/g, ' ')}</p>
+              {o.directUpi?.submittedUtr ? (
+                <>
+                  <p className="text-sm">Customer UTR: <b className="break-all">{o.directUpi.submittedUtr}</b></p>
+                  <p className="text-sm">Expected: <b>{rupeesExact((o.directUpi.expectedAmountInPaise ?? Math.round(o.total * 100)) / 100)}</b></p>
+                  {o.directUpi?.verificationNotes && <p className="text-sm text-error">{o.directUpi.verificationNotes}</p>}
+                  {o.paymentStatus === 'UNDER_VERIFICATION' && (
+                    <>
+                      <p className="text-xs text-text-muted">Check the incoming transaction in your bank/UPI statement before confirming. Customer screenshots alone are not proof of receipt.</p>
+                      <Field label="Bank statement reference / UTR">
+                        <input className={inputCls} maxLength={35} value={upiReference} onChange={(e) => setUpiReference(e.target.value.trim())} />
+                      </Field>
+                      <Field label="Amount received (₹)">
+                        <input type="number" min="0.01" step="0.01" className={inputCls} value={upiAmount} onChange={(e) => setUpiAmount(e.target.value)} />
+                      </Field>
+                      <button type="button" className={`${btnPrimary} w-full`} disabled={upiBusy || !upiReference || !upiAmount} onClick={verifyDirectUpi}>
+                        {upiBusy ? <Spinner className="border-white/40 border-t-white" /> : 'Verify payment received'}
+                      </button>
+                      <Field label="Reason to show customer">
+                        <input className={inputCls} maxLength={200} value={upiRejectReason} onChange={(e) => setUpiRejectReason(e.target.value)} placeholder="e.g. Transaction not found in statement" />
+                      </Field>
+                      <button type="button" className={`${btnGhost} w-full`} disabled={upiBusy || upiRejectReason.trim().length < 5} onClick={rejectDirectUpi}>Reject submission</button>
+                    </>
+                  )}
+                  {o.paymentStatus === 'PAID' && <p className="text-sm text-green-800">Verified bank reference: {o.directUpi?.verifiedBankReference}</p>}
+                </>
+              ) : <p className="text-sm text-text-muted">Waiting for the customer to submit a UTR.</p>}
+            </section>
+          )}
           <section className="bg-white border border-border-warm rounded-2xl p-5">
             <h2 className="font-bold mb-3">Items</h2>
             <ul className="space-y-3">{o.items.map((i) => (
@@ -186,7 +260,7 @@ export function AdminOrderDetail() {
               <div className="flex justify-between"><dt>Subtotal</dt><dd>{rupees(o.subtotal)}</dd></div>
               {o.discount > 0 && <div className="flex justify-between text-tertiary"><dt>Discount ({o.couponCode})</dt><dd>− {rupees(o.discount)}</dd></div>}
               <div className="flex justify-between"><dt>Shipping</dt><dd>{rupees(o.shippingFee)}</dd></div>
-              <div className="flex justify-between font-bold text-base pt-2"><dt>Total ({o.paymentMethod === 'COD' ? 'collect on delivery' : 'online'})</dt><dd>{rupees(o.total)}</dd></div>
+              <div className="flex justify-between font-bold text-base pt-2"><dt>Total ({o.paymentMethod === 'COD' ? 'collect on delivery' : o.paymentMethod === 'DIRECT_UPI' ? 'direct UPI' : 'online'})</dt><dd>{rupees(o.total)}</dd></div>
             </dl>
           </section>
           <section className="bg-white border border-border-warm rounded-2xl p-5 grid sm:grid-cols-2 gap-5 text-sm">
@@ -211,7 +285,7 @@ export function AdminOrderDetail() {
             <Field label="Expected delivery date"><input type="date" className={inputCls} value={f.eta} onChange={(e) => set('eta', e.target.value)} /></Field>
           </div>
           <Field label="Note for the history (optional)"><input className={inputCls} maxLength={200} value={f.note} onChange={(e) => set('note', e.target.value)} placeholder="e.g. Packed and handed to courier" /></Field>
-          <Field label="Payment status"><select className={inputCls} value={f.paymentStatus} onChange={(e) => set('paymentStatus', e.target.value)}><option value="PENDING">Pending</option><option value="PAID">Paid</option><option value="FAILED">Failed</option><option value="REFUNDED">Refunded</option></select></Field>
+          {o.paymentMethod !== 'DIRECT_UPI' && <Field label="Payment status"><select className={inputCls} value={f.paymentStatus} onChange={(e) => set('paymentStatus', e.target.value)}><option value="PENDING">Pending</option><option value="PAID">Paid</option><option value="FAILED">Failed</option><option value="REFUNDED">Refunded</option></select></Field>}
           {formErr && <ErrorBox message={formErr} />}
           <button className={`${btnGhost} w-full`} disabled={saving}>{saving ? <Spinner /> : 'Save changes'}</button>
           <p className="text-xs text-text-muted">Cash-on-delivery orders are marked Paid automatically when delivered.</p>

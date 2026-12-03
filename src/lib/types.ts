@@ -21,14 +21,27 @@ export interface Order {
   address: Omit<Address, 'id' | 'isDefault'>; items: OrderItem[];
   subtotal: number; discount: number; couponCode: string; shippingFee: number; total: number;
   mentoringEligible: boolean; mentoringProvided: boolean;
-  paymentMethod: 'COD' | 'ONLINE'; paymentStatus: 'PENDING' | 'PAID' | 'FAILED' | 'REFUNDED';
+  paymentMethod: 'COD' | 'ONLINE' | 'DIRECT_UPI';
+  paymentStatus: 'PENDING' | 'UNDER_VERIFICATION' | 'VERIFIED' | 'PAID' | 'FAILED' | 'REJECTED' | 'AMOUNT_MISMATCH' | 'EXPIRED' | 'REFUNDED';
+  directUpi?: {
+    expectedAmountInPaise: number | null;
+    merchantUpiId: string;
+    merchantName: string;
+    transactionReference: string;
+    submittedUtr: string;
+    submittedAt: string | null;
+    rejectionReason: string;
+    verifiedAmountInPaise?: number | null;
+    verifiedBankReference?: string;
+    verificationNotes?: string;
+  };
   status: OrderStatus; statusHistory: { status: OrderStatus; note: string; at: string }[];
   tracking: { courier: string; trackingNumber: string; trackingUrl: string; estimatedDelivery: string | null };
   customerNote: string; createdAt: string;
 }
 export interface Settings {
   storeName: string; tagline: string; announcement: string; isAcceptingOrders: boolean; pausedMessage: string;
-  codEnabled: boolean; onlinePaymentEnabled: boolean;
+  codEnabled: boolean; onlinePaymentEnabled: boolean; directUpiEnabled: boolean; directUpiConfigured?: boolean;
   contactPhone: string; contactEmail: string; whatsapp: string; address: string;
   heroImage: string; heroTitle: string; heroSubtitle: string;
 }
